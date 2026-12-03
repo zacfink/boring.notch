@@ -22,7 +22,8 @@ struct ClaudeStatus: Decodable {
     // ponytail: 30-min staleness cutoff, so a crashed task doesn't pin the island forever
     var isLive: Bool {
         guard state == "running" || state == "waiting", let updated else { return false }
-        return Date().timeIntervalSince1970 - updated < 30 * 60
+        let age = Date().timeIntervalSince1970 - updated
+        return age >= 0 && age < 30 * 60
     }
 
     var color: Color {
@@ -72,8 +73,11 @@ final class BrainStore: ObservableObject {
     }
 
     func refresh() {
-        if let data = try? Data(contentsOf: statusURL) {
-            claude = try? JSONDecoder().decode(ClaudeStatus.self, from: data)
+        if let data = try? Data(contentsOf: statusURL),
+           let decoded = try? JSONDecoder().decode(ClaudeStatus.self, from: data) {
+            claude = decoded
+        } else {
+            claude = nil
         }
         // nudges and calendar change slowly: every 30s
         if tick % 15 == 0 {
@@ -129,9 +133,31 @@ final class BrainStore: ObservableObject {
         let stamp = DateFormatter()
         stamp.dateFormat = "yyyy-MM-dd HH:mm"
         let line = "- \(stamp.string(from: Date())) · note · \(text)\n"
-        var inbox = (try? String(contentsOf: inboxURL, encoding: .utf8)) ?? "# Inbox\n"
-        if !inbox.hasSuffix("\n") { inbox += "\n" }
-        try? (inbox + line).write(to: inboxURL, atomically: true, encoding: .utf8)
+        do {
+            let fm = FileManager.default
+            if !fm.fileExists(atPath: inboxURL.path) {
+                try Data(("# Inbox\n" + line).utf8).write(to: inboxURL, options: .withoutOverwriting)
+            } else {
+                let handle = try FileHandle(forUpdating: inboxURL)
+                defer { try? handle.close() }
+                let size = try handle.seekToEnd()
+                var prefix = ""
+                if size > 0 {
+                    try handle.seek(toOffset: size - 1)
+                    if let last = try handle.read(upToCount: 1)?.first, last != UInt8(ascii: "\n") {
+                        prefix = "\n"
+                    }
+                    try handle.seekToEnd()
+                }
+                try handle.write(contentsOf: Data((prefix + line).utf8))
+            }
+        } catch {
+            let errAlert = NSAlert()
+            errAlert.alertStyle = .warning
+            errAlert.messageText = "Couldn't save to Brain inbox"
+            errAlert.informativeText = error.localizedDescription
+            errAlert.runModal()
+        }
     }
 
     func openBrain() {
@@ -238,7 +264,9 @@ struct ClaudeLiveActivity: View {
             Text(store.claude.flatMap { c in c.n.flatMap { n in c.of.map { "\(n)/\($0)" } } } ?? "•")
                 .font(.system(size: 11, weight: .semibold).monospacedDigit())
                 .foregroundStyle(store.claude?.color ?? brainIndigo)
-                .frame(width: side, height: side)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: side, height: side)
         }
         .frame(height: vm.effectiveClosedNotchHeight, alignment: .center)
     }
