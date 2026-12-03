@@ -266,7 +266,7 @@ struct ClaudeLiveActivity: View {
                 .foregroundStyle(store.claude?.color ?? brainIndigo)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .frame(minWidth: side, height: side)
+                .frame(minWidth: side, minHeight: side, maxHeight: side)
         }
         .frame(height: vm.effectiveClosedNotchHeight, alignment: .center)
     }
